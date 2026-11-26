@@ -57,7 +57,7 @@ The neural network engine solves this by *semantically* recognizing "this is a c
 
 ## GPU vs CPU
 
-BiRefNet requires CUDA. If you get a CUDA error or are on CPU-only:
+BiRefNet requires CUDA. Its repository implementation is not trusted by default. Only pass `--trust-remote-code` together with `--birefnet-revision` (full 40-character commit SHA) if you explicitly authorize the reviewed code. Otherwise, or if CUDA is unavailable, choose `rembg` for model-based segmentation:
 
 ```bash
 # Fall back to rembg (runs on CPU)

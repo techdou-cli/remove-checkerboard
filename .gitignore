@@ -22,12 +22,16 @@ htmlcov/
 # ── 敏感信息 / API 密钥（绝不入库）─────────────────────
 .env
 .env.*
+*.env
 !.env.example
 *.secret
 *_api_key*
 *_token*
 credentials.json
 secrets.json
+*secret*.json
+*token*.json
+*cookies*.json
 
 # ── 生成产物（处理后的图片）────────────────────────────
 output/
@@ -74,6 +78,7 @@ _htpasswd
 .cursor/
 .gemini/
 .zcode/
+.pi/
 .windsurf/
 .trae/
 .roo/
@@ -99,6 +104,13 @@ dev-notes/
 DEVLOG.md
 TODO.md
 STATUS.md
+NOTES.md
+devlog/
+*-private.md
+*.bak
+*.bak-*
+archive/
+state/
 
 
 # ── Python 运行产物 ──

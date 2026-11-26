@@ -25,10 +25,9 @@ python scripts/remove_checkerboard.py ./images -o ./output --feather 4
 
 # AI asset pack batch (zero-model, instant; auto-falls back if unsuitable)
 python scripts/remove_checkerboard.py ./sprites -o ./out --engine corner --feather 4
-
-# Best edges, needs NVIDIA GPU
-python scripts/remove_checkerboard.py input.png -o ./output --engine birefnet --feather 4
 ```
+
+Batch mode skips `*_nobg` files and rejects inputs with the same stem. BiRefNet needs an NVIDIA GPU; its repository code is not trusted by default. Use `--trust-remote-code --birefnet-revision <reviewed-40-character-commit-SHA>` only when you explicitly choose to run that reviewed revision.
 
 ### Engines
 
@@ -76,11 +75,11 @@ remove-checkerboard/
 ### 快速开始
 
 ```bash
-# 默认：BiRefNet 引擎 + 羽化 4（最佳质量，需 GPU）
-python scripts/remove_checkerboard.py input.png -o ./output --engine birefnet --feather 4
+# 默认：rembg 引擎 + 羽化 4
+python scripts/remove_checkerboard.py input.png -o ./output --feather 4
 
-# 批量处理（棋盘格 + 白底混合图片可一起处理）
-python scripts/remove_checkerboard.py ./images -o ./output --engine birefnet --feather 4
+# 批量处理（跳过已有的 *_nobg 产物；同名不同扩展名会报错）
+python scripts/remove_checkerboard.py ./images -o ./output --feather 4
 
 # 仅 CPU（rembg，无需 GPU）
 python scripts/remove_checkerboard.py input.png --engine rembg --feather 4
@@ -90,8 +89,10 @@ python scripts/remove_checkerboard.py input.png --engine rembg --feather 4
 
 | 引擎 | 质量 | GPU | 速度 |
 |---|---|---|---|
-| `birefnet`（默认） | 最佳 | 必需 | 较慢 |
-| `rembg` | 良好 | 不需要 | 较快 |
+| `birefnet` | 最佳 | 必需 | 较慢 |
+| `rembg`（默认） | 良好 | 不需要 | 较快 |
+
+仅在明确同意执行已审查的 BiRefNet 仓库代码时，为 `--engine birefnet` 同时加上 `--trust-remote-code` 和 `--birefnet-revision`（完整 40 位 commit SHA）。
 
 ### 触发场景
 

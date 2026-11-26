@@ -26,10 +26,9 @@ python scripts/remove_checkerboard.py ./images -o ./output --feather 4
 
 # AI asset pack, batch (zero model download, instant; auto-falls back if unsuitable)
 python scripts/remove_checkerboard.py ./sprites -o ./out --engine corner --feather 4
-
-# Best edges, needs NVIDIA GPU
-python scripts/remove_checkerboard.py input.png -o ./output --engine birefnet --feather 4
 ```
+
+Batch mode skips generated `*_nobg` files and rejects input names with colliding stems (for example, `card.png` and `card.jpg`) before writing anything.
 
 ## How background detection works
 
@@ -104,7 +103,7 @@ Optional: `opencv-python` speeds up morphology/flood-fill (falls back to PIL if 
 
 ## First run
 
-- BiRefNet downloads a ~900MB model on first run (cached to HuggingFace cache).
+- BiRefNet downloads a ~900MB model on first successful load (cached to Hugging Face cache). Selecting `--engine birefnet` does not authorize repository code. Use `rembg` by default; only pass `--trust-remote-code --birefnet-revision <reviewed-40-character-commit-SHA>` when the user explicitly authorizes that reviewed revision. Without authorization the remote implementation cannot load, so the script uses the non-model fallback.
 - rembg downloads ~176MB (cached to `~/.u2net/`).
 - Subsequent runs are fast.
 
@@ -126,4 +125,4 @@ python scripts/test_remove_checkerboard.py
 python -m pytest scripts/test_remove_checkerboard.py -v
 ```
 
-37 tests covering period detection, color detection, alpha computation, feather, engine fallback, and edge cases (solid color, gradient, dark images, idempotency).
+Tests cover period/color detection, alpha computation, feather, engine fallback, edge cases, batch filtering and collision detection, and BiRefNet authorization (mocked offline).

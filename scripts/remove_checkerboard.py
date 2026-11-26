@@ -25,9 +25,11 @@
 """
 
 import argparse
-import os
+import re
 import sys
 from collections import Counter
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -385,20 +387,32 @@ def get_rembg_alpha(rgb: np.ndarray) -> np.ndarray | None:
         return None
 
 
-_birefnet_model = None
+BIREFNET_MODEL = "ZhengPeng7/BiRefNet_dynamic"
+BIREFNET_COMMIT = re.compile(r"[0-9a-fA-F]{40}")
 
-def get_birefnet_alpha(rgb: np.ndarray) -> np.ndarray | None:
+
+@lru_cache(maxsize=1)
+def load_birefnet_model(trust_remote_code: bool, revision: str | None):
+    if trust_remote_code and not BIREFNET_COMMIT.fullmatch(revision or ""):
+        raise ValueError("BiRefNet 远程代码需要固定的 40 位 commit SHA")
+    import torch
+    from transformers import AutoModelForImageSegmentation
+
+    options = {"trust_remote_code": trust_remote_code, "revision": revision}
+    if trust_remote_code:
+        print(f"  [BiRefNet 已授权执行远程代码: {BIREFNET_MODEL}@{revision}]", file=sys.stderr)
+        options["code_revision"] = revision
+    torch.set_float32_matmul_precision('high')
+    return AutoModelForImageSegmentation.from_pretrained(BIREFNET_MODEL, **options).to('cuda').eval().half()
+
+
+def get_birefnet_alpha(rgb: np.ndarray, *, trust_remote_code: bool = False,
+                       revision: str | None = None) -> np.ndarray | None:
     """用 BiRefNet_dynamic 做语义分割,返回 0~1 alpha。需要 GPU + torch。"""
-    global _birefnet_model
     try:
         import torch
         from torchvision import transforms
-        from transformers import AutoModelForImageSegmentation
-        if _birefnet_model is None:
-            torch.set_float32_matmul_precision('high')
-            _birefnet_model = AutoModelForImageSegmentation.from_pretrained(
-                'ZhengPeng7/BiRefNet_dynamic', trust_remote_code=True
-            ).to('cuda').eval().half()
+        model = load_birefnet_model(trust_remote_code, revision)
         pil = Image.fromarray(rgb)
         w, h = pil.size
         # 对齐到 32 的倍数(BiRefNet patch 切分要求)
@@ -410,7 +424,7 @@ def get_birefnet_alpha(rgb: np.ndarray) -> np.ndarray | None:
         ])
         inp = t(resized).unsqueeze(0).to('cuda').half()
         with torch.no_grad():
-            preds = _birefnet_model(inp)[-1].sigmoid().cpu()[0].squeeze()
+            preds = model(inp)[-1].sigmoid().cpu()[0].squeeze()
         mask = transforms.ToPILImage()(preds).resize(pil.size)
         return np.array(mask).astype(np.float32) / 255.0
     except Exception as e:
@@ -418,19 +432,21 @@ def get_birefnet_alpha(rgb: np.ndarray) -> np.ndarray | None:
         return None
 
 
-def get_engine_alpha(rgb: np.ndarray, engine: str) -> np.ndarray | None:
+def get_engine_alpha(rgb: np.ndarray, engine: str, *, trust_remote_code: bool = False,
+                     birefnet_revision: str | None = None) -> np.ndarray | None:
     """按引擎名分发。rembg=U²-Net,birefnet=SOTA,none=纯残差法。"""
     if engine == "rembg":
         return get_rembg_alpha(rgb)
     elif engine == "birefnet":
-        return get_birefnet_alpha(rgb)
+        return get_birefnet_alpha(rgb, trust_remote_code=trust_remote_code, revision=birefnet_revision)
     return None
 
 
 # ---------- 5. 主流程(融合) ----------
 
 def process_image(rgb: np.ndarray, use_rembg: bool = True,
-                  feather: int = 0, engine: str = "rembg") -> tuple[np.ndarray, dict]:
+                  feather: int = 0, engine: str = "rembg", *, trust_remote_code: bool = False,
+                  birefnet_revision: str | None = None) -> tuple[np.ndarray, dict]:
     """
     输入 HxWx3 RGB uint8,返回 (RGBA uint8, info)。
     融合策略:
@@ -438,6 +454,12 @@ def process_image(rgb: np.ndarray, use_rembg: bool = True,
       - 语义分割引擎(rembg/birefnet)识别主体(覆盖残差法在浅色区的误判)
       - feather>0 时对 alpha 边缘羽化,消除楼梯台阶锯齿
     """
+    def segment() -> np.ndarray | None:
+        if not use_rembg and engine == "rembg":
+            return None
+        return get_engine_alpha(rgb, engine, trust_remote_code=trust_remote_code,
+                                birefnet_revision=birefnet_revision)
+
     gray = np.array(Image.fromarray(rgb).convert("L"))
 
     # === corner 引擎:四角采样色彩键控(零模型、秒级) ===
@@ -473,7 +495,7 @@ def process_image(rgb: np.ndarray, use_rembg: bool = True,
         info["bg"] = bg_name
         if bg_color is None:
             # 既不是棋盘格,也不是纯色背景 → 尝试纯引擎分割
-            alpha_engine = get_engine_alpha(rgb, engine) if (use_rembg or engine != "rembg") else None
+            alpha_engine = segment()
             if alpha_engine is not None:
                 if alpha_engine.shape != gray.shape:
                     alpha_engine = np.array(
@@ -489,7 +511,7 @@ def process_image(rgb: np.ndarray, use_rembg: bool = True,
                 return rgba, info
         else:
             # 纯色背景:引擎优先,floodfill 兜底
-            alpha_engine = get_engine_alpha(rgb, engine) if (use_rembg or engine != "rembg") else None
+            alpha_engine = segment()
             if alpha_engine is not None:
                 if alpha_engine.shape != gray.shape:
                     alpha_engine = np.array(
@@ -522,9 +544,7 @@ def process_image(rgb: np.ndarray, use_rembg: bool = True,
     alpha_cb = compute_alpha(gray, template, c_white, c_gray, Tx, Ty, cx, cy)
 
     # 融合语义分割引擎
-    alpha_engine = None
-    if use_rembg or engine != "rembg":
-        alpha_engine = get_engine_alpha(rgb, engine)
+    alpha_engine = segment()
     if alpha_engine is not None:
         if alpha_engine.shape != gray.shape:
             alpha_engine = np.array(
@@ -556,7 +576,11 @@ def process_image(rgb: np.ndarray, use_rembg: bool = True,
     return rgba, info
 
 
-def main():
+OUTPUT_SUFFIX = "_nobg"
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+
+
+def main(argv: list[str] | None = None):
     ap = argparse.ArgumentParser(description="移除 AI 生成的棋盘格假透明背景")
     ap.add_argument("input", help="输入 PNG/JPG 文件或目录")
     ap.add_argument("-o", "--output", help="输出目录(默认与输入同级)")
@@ -567,33 +591,49 @@ def main():
                     help="边缘羽化半径(像素),消除楼梯锯齿。推荐 2-4。默认 0")
     ap.add_argument("--no-rembg", action="store_true",
                     help="等价于 --engine none(仅棋盘格残差法)")
-    args = ap.parse_args()
-
-    inp = args.input
-    if os.path.isdir(inp):
-        files = [os.path.join(inp, f) for f in sorted(os.listdir(inp))
-                 if f.lower().endswith((".png", ".jpg", ".jpeg"))]
-    else:
-        files = [inp]
-
-    out_dir = args.output or (inp if os.path.isdir(inp) else os.path.dirname(inp) or ".")
-    os.makedirs(out_dir, exist_ok=True)
+    ap.add_argument("--trust-remote-code", action="store_true",
+                    help="显式允许执行已审查的 BiRefNet 仓库代码；必须同时固定 --birefnet-revision")
+    ap.add_argument("--birefnet-revision", help="Hugging Face revision；允许远程代码时必须是完整 40 位 commit SHA")
+    args = ap.parse_args(argv)
 
     engine = "none" if args.no_rembg else args.engine
+    if args.trust_remote_code:
+        if engine != "birefnet":
+            ap.error("--trust-remote-code 仅用于 --engine birefnet")
+        if not BIREFNET_COMMIT.fullmatch(args.birefnet_revision or ""):
+            ap.error("--trust-remote-code 需要 --birefnet-revision 指定完整 40 位 commit SHA")
+
+    inp = Path(args.input)
+    is_batch = inp.is_dir()
+    out_dir = Path(args.output) if args.output else (inp if is_batch else inp.parent)
+    files = [inp]
+    if is_batch:
+        files = [f for f in sorted(inp.iterdir())
+                 if f.suffix.lower() in IMAGE_EXTENSIONS and f.is_file()
+                 and not f.stem.casefold().endswith(OUTPUT_SUFFIX)]
+        seen = {}
+        for f in files:
+            key = f.stem.casefold()
+            if key in seen:
+                ap.error(f"输出同名冲突: {seen[key].name} 与 {f.name}（请先改名或分开处理）")
+            seen[key] = f
+
+    if not files:
+        print("没有待处理图片（批处理会跳过已有 _nobg 产物）")
+        return
+    out_dir.mkdir(parents=True, exist_ok=True)
     for f in files:
-        img = Image.open(f)
-        if engine == "corner" and img.mode in ("RGBA", "LA", "PA"):
-            print(f"{os.path.basename(f)} → 跳过(已是真透明 {img.mode})")
-            continue
-        img = img.convert("RGB")
-        rgb = np.array(img)
-        rgba, info = process_image(rgb, use_rembg=(engine != "none"),
-                                   feather=args.feather, engine=engine)
-        base = os.path.splitext(os.path.basename(f))[0]
-        out_path = os.path.join(out_dir, f"{base}_nobg.png")
+        with Image.open(f) as img:
+            if engine == "corner" and img.mode in ("RGBA", "LA", "PA"):
+                print(f"{f.name} → 跳过(已是真透明 {img.mode})")
+                continue
+            rgb = np.array(img.convert("RGB"))
+        rgba, info = process_image(rgb, use_rembg=(engine != "none"), feather=args.feather, engine=engine,
+                                   trust_remote_code=args.trust_remote_code, birefnet_revision=args.birefnet_revision)
+        out_path = out_dir / f"{f.stem}{OUTPUT_SUFFIX}.png"
         Image.fromarray(rgba).save(out_path)
         flag = "" if "error" not in info else "  [!]"
-        print(f"{flag}{os.path.basename(f)} → {os.path.basename(out_path)}  {info}")
+        print(f"{flag}{f.name} → {out_path.name}  {info}")
 
 
 if __name__ == "__main__":

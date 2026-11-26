@@ -9,6 +9,14 @@ remove_checkerboard.py 的单元测试
     # 或不用 pytest:
     python test_remove_checkerboard.py
 """
+import io
+import sys
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import Mock, patch
+
 import numpy as np
 from PIL import Image
 
@@ -467,6 +475,76 @@ def test_corner_feather_applies():
     a = rgba[:, :, 3]
     band = a[38:42, 60]  # 主体上边缘附近应有 0<alpha<255 的过渡
     assert ((band > 0) & (band < 255)).any(), "feather 后边缘应有过渡带"
+
+
+def test_batch_skips_generated_outputs_on_second_run():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        Image.fromarray(make_solid_bg_rgb()).save(root / "asset.png")
+        # Unreadable content: the batch must not even try to open these paths.
+        (root / "older_NOBG.PNG").touch()
+        (root / "older_nobg.jpg").touch()
+        (root / "folder.png").mkdir()
+        for _ in range(2):
+            rc.main([str(root), "--engine", "corner"])
+        assert sorted(p.name for p in root.iterdir()) == [
+            "asset.png", "asset_nobg.png", "folder.png", "older_NOBG.PNG", "older_nobg.jpg"
+        ]
+
+
+def test_batch_rejects_same_stem_before_writing():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name in ("asset.png", "Asset.jpg", "other.png"):
+            (root / name).touch()
+        out = root / "out"
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            try:
+                rc.main([str(root), "--engine", "none", "-o", str(out)])
+            except SystemExit as error:
+                assert error.code == 2
+            else:
+                raise AssertionError("应拒绝同 stem 的输入")
+        assert "输出同名冲突" in stderr.getvalue()
+        assert "asset.png" in stderr.getvalue() and "Asset.jpg" in stderr.getvalue()
+        assert not out.exists()
+
+
+def test_birefnet_remote_code_requires_explicit_opt_in_and_pinned_commit():
+    with tempfile.TemporaryDirectory() as directory:
+        src = Path(directory) / "asset.png"
+        Image.fromarray(make_solid_bg_rgb()).save(src)
+        torch = ModuleType("torch")
+        torch.set_float32_matmul_precision = Mock()
+        torchvision = ModuleType("torchvision")
+        torchvision.transforms = Mock()
+        transformers = ModuleType("transformers")
+        loader = Mock(side_effect=ValueError("mock: stop before inference"))
+        transformers.AutoModelForImageSegmentation = Mock(from_pretrained=loader)
+        modules = {module.__name__: module for module in (torch, torchvision, transformers)}
+        args = [str(src), "--engine", "birefnet"]
+        revision = "a1" * 20
+        stderr = io.StringIO()
+        with patch.dict(sys.modules, modules), redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+            rc.main(args)
+            loader.assert_called_once_with(rc.BIREFNET_MODEL, trust_remote_code=False, revision=None)
+            loader.reset_mock()
+            rc.main(args + ["--birefnet-revision", revision])
+            loader.assert_called_once_with(rc.BIREFNET_MODEL, trust_remote_code=False, revision=revision)
+            loader.reset_mock()
+            for bad_revision in ([], ["--birefnet-revision", "main"]):
+                try:
+                    rc.main(args + ["--trust-remote-code", *bad_revision])
+                except SystemExit as error:
+                    assert error.code == 2
+                else:
+                    raise AssertionError("应拒绝未固定 commit 的远程代码授权")
+            loader.assert_not_called()
+            rc.main(args + ["--trust-remote-code", "--birefnet-revision", revision])
+            loader.assert_called_once_with(rc.BIREFNET_MODEL, trust_remote_code=True,
+                                           revision=revision, code_revision=revision)
+        assert f"{rc.BIREFNET_MODEL}@{revision}" in stderr.getvalue()
 
 
 if __name__ == "__main__":

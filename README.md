@@ -2,120 +2,70 @@
 
 <!-- techdou-show:begin -->
 
-![Remove Checkerboard — 去掉假棋盘格和浅色背景](.github/readme/techdou-show.webp)
+[English](README.en.md)
 
-识别图片里已经画进去的棋盘格或浅色纯底，去除背景后输出带透明通道的 PNG，也支持批量处理。
-
-**可以这样问**
-
-> 把这批图标里的假棋盘格背景去掉，分别导出成透明 PNG。
+![Remove Checkerboard 项目配图](.github/readme/techdou-show.webp)
 
 <!-- techdou-show:end -->
 
+把画进图片的假棋盘格、白底或浅色纯底变成透明背景，导出带 Alpha 通道的 PNG。脚本会逐张识别背景，同一批可以混用不同背景的图片。
 
-[English](#english) | [中文](#中文)
+## 安装依赖
 
----
+~~~bash
+# 基础依赖，供 corner 和 none 引擎使用
+pip install pillow numpy scipy
 
-<a id="english"></a>
-## English
+# 默认 rembg 引擎
+pip install rembg onnxruntime
 
-A portable Agent Skill that removes backgrounds from images to produce **real transparent PNGs**. Auto-detects and handles two background types:
+# 可选的 BiRefNet 引擎，需要 NVIDIA 显卡
+pip install torch torchvision transformers einops kornia
+~~~
 
-1. **Fake checkerboard**: AI generators (ChatGPT, Gemini, DALL·E) sometimes render the *visual symbol* of transparency (gray-white grid) as actual pixels instead of a real alpha channel.
-2. **Solid/white background**: flat white or light-colored backgrounds that need to become transparent.
+可选安装 `opencv-python` 加速形态处理和邻接填充，缺少时会用 Pillow。`rembg` 首次使用会下载约 176 MB 的模型，存到 `~/.u2net/`。
 
-The script **auto-detects** which type — you don't choose.
+## 快速开始
 
-### Quick start
+在仓库根目录执行。以下示例依次处理单张图、批量图片、指定默认引擎的单张图，以及背景均匀的素材包。
 
-```bash
-# Default engine (rembg) - CPU works out of the box
+~~~bash
 python scripts/remove_checkerboard.py input.png -o ./output --feather 4
-
-# Batch a folder (mixed checkerboard + white-bg images is fine)
 python scripts/remove_checkerboard.py ./images -o ./output --feather 4
-
-# AI asset pack batch (zero-model, instant; auto-falls back if unsuitable)
-python scripts/remove_checkerboard.py ./sprites -o ./out --engine corner --feather 4
-```
-
-Batch mode skips `*_nobg` files and rejects inputs with the same stem. BiRefNet needs an NVIDIA GPU; its repository code is not trusted by default. Use `--trust-remote-code --birefnet-revision <reviewed-40-character-commit-SHA>` only when you explicitly choose to run that reviewed revision.
-
-### Engines
-
-| Engine | Quality | GPU | Speed | When |
-|---|---|---|---|---|
-| `rembg` (default) | Good | Not required | ~0.3s/img | General use; light subjects near bg color |
-| `birefnet` | Best | Required | ~0.5s/img | Best edges when GPU available |
-| `corner` | Subject-dependent | Not required | ~0.1s/img | Batch AI asset packs, uniform fake-transparent bg |
-| `none` | Basic | Not required | ~0.1s/img | Offline preview, no models |
-
-### When to trigger
-
-- "Remove the checkered background"
-- "Make white background transparent"
-- "Extract subject from image"
-- "去背景" / "去白底" / "棋盘格背景" / "假透明" / "抠图"
-- AI-generated images where transparency looks broken
-
-### Project structure
-
-```text
-remove-checkerboard/
-├── SKILL.md                            Routing rules and detection logic
-├── scripts/
-│   ├── remove_checkerboard.py          Core: auto-detect + remove background
-│   └── test_remove_checkerboard.py     Unit tests
-└── references/
-    ├── algorithm.md                    Detection algorithm explanation
-    ├── engine-guide.md                 BiRefNet vs rembg engine comparison
-    └── tuning.md                       Feather / threshold tuning guide
-```
-
----
-
-<a id="中文"></a>
-## 中文
-
-可移植 Agent Skill，从图片中去除背景，生成**真正的透明 PNG**。自动识别处理两类背景：
-
-1. **假棋盘格**：AI 生成器（ChatGPT、Gemini、DALL·E）有时会把透明的视觉符号（灰白网格）渲染成真实像素，而不是真正的 alpha 通道。
-2. **纯色/白底**：需要变透明的纯白或浅色背景。
-
-脚本**自动识别**类型——无需手动选择。
-
-### 快速开始
-
-```bash
-# 默认：rembg 引擎 + 羽化 4
-python scripts/remove_checkerboard.py input.png -o ./output --feather 4
-
-# 批量处理（跳过已有的 *_nobg 产物；同名不同扩展名会报错）
-python scripts/remove_checkerboard.py ./images -o ./output --feather 4
-
-# 仅 CPU（rembg，无需 GPU）
 python scripts/remove_checkerboard.py input.png --engine rembg --feather 4
-```
+python scripts/remove_checkerboard.py ./sprites -o ./out --engine corner --feather 4
+~~~
 
-### 引擎对比
+批处理会跳过文件名以 `_nobg` 结尾的产物。如果输入只有扩展名不同，比如 `card.png` 和 `card.jpg`，程序会在写文件前报错。
 
-| 引擎 | 质量 | GPU | 速度 |
-|---|---|---|---|
-| `birefnet` | 最佳 | 必需 | 较慢 |
-| `rembg`（默认） | 良好 | 不需要 | 较快 |
+## 引擎对比
 
-仅在明确同意执行已审查的 BiRefNet 仓库代码时，为 `--engine birefnet` 同时加上 `--trust-remote-code` 和 `--birefnet-revision`（完整 40 位 commit SHA）。
+| 引擎 | 适用情况 | GPU 要求 |
+| --- | --- | --- |
+| `rembg`（默认） | 通用抠图，主体和背景颜色接近时优先用它 | 支持 CPU |
+| `birefnet` | 需要模型细化边缘，首次成功加载会下载约 900 MB 的模型 | NVIDIA CUDA |
+| `corner` | 角落颜色一致的素材包，通过取样去底，可直接运行而无需下载模型 | 无 |
+| `none` | 离线快速预览，用基础算法去底 | 无 |
 
-### 触发场景
+`corner` 取样点碰到主体且颜色超过两种时会回退到常规流程。已经带真实透明通道的图片会跳过此引擎。白色或浅色主体接近背景时，优先用 `rembg`，避免吃掉主体。
 
-- "去除棋盘格背景"
-- "把白底变成透明"
-- "从图片中抠出主体"
-- AI 生成图片透明度看起来坏了
+BiRefNet 涉及执行模型仓库代码。只有得到明确授权并完成版本审查后，才把 `--trust-remote-code --birefnet-revision <reviewed-40-character-commit-SHA>` 与 `--engine birefnet` 一起使用。默认会阻止远程代码加载并使用无模型回退路径。详见[引擎指南](references/engine-guide.md)。
 
----
+## 检查结果
 
-## License | 协议
+打开导出的 PNG，确认背景确实透明、主体没有被挖空，边缘没有棋盘格残留。`--feather 4` 是推荐的边缘羽化设置。调到 `0` 时边缘更硬，调到 `8` 时细线可能发虚。更多例子见[参数调整](references/tuning.md)和[背景检测原理](references/algorithm.md)。
 
-MIT
+## 项目文件
+
+- [SKILL.md](SKILL.md) 说明 Agent 的使用条件、引擎和依赖。
+- [scripts/remove_checkerboard.py](scripts/remove_checkerboard.py) 是处理入口。
+- [scripts/test_remove_checkerboard.py](scripts/test_remove_checkerboard.py) 覆盖背景检测、批次冲突和 BiRefNet 授权回退。
+
+~~~bash
+python scripts/test_remove_checkerboard.py
+python -m pytest scripts/test_remove_checkerboard.py -v
+~~~
+
+## 许可证
+
+[MIT](LICENSE)。

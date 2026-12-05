@@ -1,5 +1,18 @@
 # Remove Checkerboard | 去除棋盘格背景
 
+<!-- techdou-show:begin -->
+
+![Remove Checkerboard — 去掉假棋盘格和浅色背景](.github/readme/techdou-show.webp)
+
+识别图片里已经画进去的棋盘格或浅色纯底，去除背景后输出带透明通道的 PNG，也支持批量处理。
+
+**可以这样问**
+
+> 把这批图标里的假棋盘格背景去掉，分别导出成透明 PNG。
+
+<!-- techdou-show:end -->
+
+
 [English](#english) | [中文](#中文)
 
 ---
